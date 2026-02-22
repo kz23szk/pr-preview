@@ -65,6 +65,7 @@ resource "aws_iam_role_policy" "mirage_ecs_task" {
           "ecs:ListTasks",
           "ecs:DescribeTaskDefinition",
           "ecs:ListTaskDefinitions",
+          "ecs:TagResource",
         ]
         Resource = "*"
       },
