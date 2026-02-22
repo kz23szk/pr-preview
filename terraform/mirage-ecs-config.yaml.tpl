@@ -24,4 +24,5 @@ ecs:
 
 auth:
   token:
+    header: x-mirage-token
     token: '{{ env `MIRAGE_TOKEN` }}'
