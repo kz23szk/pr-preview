@@ -19,12 +19,24 @@ resource "aws_ecs_cluster_capacity_providers" "main" {
   }
 }
 
-# ── SSM Parameter: mirage-ecs 認証トークン ───────────────────────────────────
+# ── SSM Parameter: mirage-ecs 認証情報 ───────────────────────────────────────
 
 resource "aws_ssm_parameter" "mirage_token" {
   name  = "/${var.project}/mirage-token"
   type  = "SecureString"
   value = var.mirage_token
+}
+
+resource "aws_ssm_parameter" "mirage_password" {
+  name  = "/${var.project}/mirage-password"
+  type  = "SecureString"
+  value = var.mirage_password
+}
+
+resource "aws_ssm_parameter" "mirage_cookie_secret" {
+  name  = "/${var.project}/mirage-cookie-secret"
+  type  = "SecureString"
+  value = var.mirage_cookie_secret
 }
 
 # ── Task Definition: mirage-ecs ───────────────────────────────────────────────
@@ -58,6 +70,14 @@ resource "aws_ecs_task_definition" "mirage_ecs" {
       {
         name      = "MIRAGE_TOKEN"
         valueFrom = aws_ssm_parameter.mirage_token.name
+      },
+      {
+        name      = "MIRAGE_PASSWORD"
+        valueFrom = aws_ssm_parameter.mirage_password.name
+      },
+      {
+        name      = "MIRAGE_COOKIE_SECRET"
+        valueFrom = aws_ssm_parameter.mirage_cookie_secret.name
       },
     ]
 

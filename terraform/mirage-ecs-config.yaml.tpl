@@ -23,6 +23,10 @@ ecs:
       assign_public_ip: ENABLED
 
 auth:
+  cookie_secret: '{{ env `MIRAGE_COOKIE_SECRET` }}'
   token:
     header: x-mirage-token
     token: '{{ env `MIRAGE_TOKEN` }}'
+  basic:
+    username: mirage
+    password: '{{ env `MIRAGE_PASSWORD` }}'

@@ -6,8 +6,14 @@ project          = "pr-preview"
 domain           = "kz23szk.click"
 subdomain_prefix = "dev"
 
-# mirage-ecs API の認証トークン（任意の文字列）
+# mirage-ecs API の認証トークン（curl 用ヘッダー認証）
 mirage_token = "your-secret-token-here"
+
+# mirage-ecs ブラウザ用 Basic 認証パスワード（username: mirage）
+mirage_password = "your-password-here"
+
+# mirage-ecs セッションクッキー署名用シークレット（openssl rand -base64 32 で生成）
+mirage_cookie_secret = "your-cookie-secret-here"
 
 # GitHub リポジトリ名（owner/repo 形式）
 github_repo = "kz23szk/pr-preview"

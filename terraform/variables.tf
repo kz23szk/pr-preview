@@ -23,7 +23,19 @@ variable "subdomain_prefix" {
 }
 
 variable "mirage_token" {
-  description = "Authentication token for mirage-ecs API (stored in SSM Parameter Store)"
+  description = "Authentication token for mirage-ecs API header (stored in SSM Parameter Store)"
+  type        = string
+  sensitive   = true
+}
+
+variable "mirage_password" {
+  description = "Password for mirage-ecs basic auth (username: mirage)"
+  type        = string
+  sensitive   = true
+}
+
+variable "mirage_cookie_secret" {
+  description = "Secret key for mirage-ecs session cookie (32文字以上の乱数推奨)"
   type        = string
   sensitive   = true
 }
