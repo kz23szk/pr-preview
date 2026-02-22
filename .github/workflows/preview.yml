@@ -1,0 +1,165 @@
+name: PR Preview
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  preview:
+    # PR 上のコメントかつ /preview で始まる場合のみ実行
+    if: |
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, '/preview')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write      # OIDC トークン取得
+      contents: read       # コードのチェックアウト
+      issues: write        # PR へのコメント・リアクション
+      pull-requests: write
+
+    steps:
+      # ━━ 受付リアクション ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: React to comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.reactions.createForIssueComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              comment_id: context.payload.comment.id,
+              content: 'eyes',
+            });
+
+      # ━━ PR のブランチ・SHA を取得 ━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Get PR info
+        id: pr
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { data: pr } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+            });
+            core.setOutput('branch', pr.head.ref);
+            core.setOutput('sha', pr.head.sha);
+            core.setOutput('number', String(context.issue.number));
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+
+      # ━━ AWS 認証（OIDC） ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      # ━━ Docker ビルド & ECR push ━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Build and push image
+        id: build
+        run: |
+          IMAGE_URI="${{ secrets.ECR_REPOSITORY }}:pr-${{ steps.pr.outputs.number }}"
+          docker build --platform linux/amd64 -t "${IMAGE_URI}" app/
+          docker push "${IMAGE_URI}"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      # ━━ ECS タスク定義を登録 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Register ECS task definition
+        id: task-def
+        run: |
+          FAMILY="pr-preview-pr${{ steps.pr.outputs.number }}"
+
+          # ベースタスク定義を取得し、再登録に不要なフィールドを除去して
+          # family とイメージを PR 用に書き換える
+          aws ecs describe-task-definition \
+            --task-definition "${{ secrets.ECS_TASK_DEFINITION_FAMILY }}" \
+            --query 'taskDefinition' \
+            --output json \
+          | jq \
+              --arg family "${FAMILY}" \
+              --arg image "${{ steps.build.outputs.image_uri }}" \
+              'del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                   .compatibilities, .registeredAt, .registeredBy)
+               | .family = $family
+               | .containerDefinitions[0].image = $image' \
+          > /tmp/task-def.json
+
+          aws ecs register-task-definition \
+            --cli-input-json file:///tmp/task-def.json
+
+          echo "family=${FAMILY}" >> "$GITHUB_OUTPUT"
+
+      # ━━ PR に完了コメント ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Comment on PR
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          FAMILY: ${{ steps.task-def.outputs.family }}
+          IMAGE_URI: ${{ steps.build.outputs.image_uri }}
+        with:
+          script: |
+            const prNumber = process.env.PR_NUMBER;
+            const family   = process.env.FAMILY;
+            const imageUri = process.env.IMAGE_URI;
+            const subdomain = `pr-${prNumber}`;
+
+            const body = [
+              '## Preview 環境が準備できました :rocket:',
+              '',
+              '| | |',
+              '|---|---|',
+              `| **タスク定義** | \`${family}\` |`,
+              `| **イメージ** | \`${imageUri}\` |`,
+              `| **プレビュー URL** | https://${subdomain}.dev.kz23szk.click |`,
+              '',
+              '### 起動方法',
+              '',
+              '**Web UI から起動:**',
+              '> https://mirage.dev.kz23szk.click を開き、',
+              `> Task Definition に \`${family}\`、Subdomain に \`${subdomain}\` を入力して Launch`,
+              '',
+              '**curl で起動:**',
+              '```bash',
+              'curl -X POST https://mirage.dev.kz23szk.click/api/launch \\',
+              `  -H "X-Mirage-Token: $MIRAGE_TOKEN" \\`,
+              `  -d "subdomain=${subdomain}&taskdef=${family}"`,
+              '```',
+              '',
+              '**停止:**',
+              '```bash',
+              'curl -X POST https://mirage.dev.kz23szk.click/api/terminate \\',
+              `  -H "X-Mirage-Token: $MIRAGE_TOKEN" \\`,
+              `  -d "subdomain=${subdomain}"`,
+              '```',
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: parseInt(prNumber),
+              body,
+            });
+
+      # ━━ 失敗時コメント ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Comment on failure
+        if: failure()
+        uses: actions/github-script@v7
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        with:
+          script: |
+            const prNumber = process.env.PR_NUMBER;
+            if (!prNumber) return;
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: parseInt(prNumber),
+              body: `## Preview 環境の準備に失敗しました :x:\n\n[Actions ログ](${runUrl}) を確認してください。`,
+            });
