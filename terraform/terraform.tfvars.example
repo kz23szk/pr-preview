@@ -1,0 +1,16 @@
+# このファイルを terraform.tfvars にコピーして値を設定する
+# terraform.tfvars は .gitignore に含まれており git 管理外
+
+aws_region       = "ap-northeast-1"
+project          = "pr-preview"
+domain           = "kz23szk.click"
+subdomain_prefix = "dev"
+
+# mirage-ecs API の認証トークン（任意の文字列）
+mirage_token = "your-secret-token-here"
+
+# GitHub リポジトリ名（owner/repo 形式）
+github_repo = "kz23szk/pr-preview"
+
+# mirage-ecs コンテナイメージ
+mirage_ecs_image = "ghcr.io/acidlemon/mirage-ecs:v2.2.3"
