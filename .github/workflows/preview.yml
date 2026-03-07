@@ -160,11 +160,15 @@ jobs:
           FAMILY="${{ steps.task-def-api.outputs.family }}"
           TG_ARN="${{ steps.alb-rule.outputs.tg_arn }}"
 
+          # サブネットをJSON配列に変換
+          IFS=',' read -ra SUBNET_ARR <<< "${{ secrets.PUBLIC_SUBNET_IDS }}"
+          SUBNETS_JSON=$(printf '%s\n' "${SUBNET_ARR[@]}" | jq -R . | jq -s .)
+
           TASK_ARN=$(aws ecs run-task \
             --cluster pr-preview \
             --task-definition "${FAMILY}" \
             --launch-type FARGATE \
-            --network-configuration "awsvpcConfiguration={subnets=${{ secrets.PUBLIC_SUBNET_IDS }},securityGroups=[${{ secrets.PREVIEW_API_TASK_SG_ID }}],assignPublicIp=ENABLED}" \
+            --network-configuration "{\"awsvpcConfiguration\":{\"subnets\":${SUBNETS_JSON},\"securityGroups\":[\"${{ secrets.PREVIEW_API_TASK_SG_ID }}\"],\"assignPublicIp\":\"ENABLED\"}}" \
             --tags key=pr-preview,value=pr-${PR_NUMBER} \
             --query 'tasks[0].taskArn' \
             --output text)
