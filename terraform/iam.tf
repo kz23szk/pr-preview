@@ -172,6 +172,26 @@ resource "aws_iam_role_policy" "github_actions" {
         Action = [
           "ecs:RegisterTaskDefinition",
           "ecs:DescribeTaskDefinition",
+          "ecs:RunTask",
+          "ecs:StopTask",
+          "ecs:DescribeTasks",
+        ]
+        Resource = "*"
+      },
+      {
+        # 内部 ALB にPR用リスナールール・ターゲットグループを作成/削除
+        Effect = "Allow"
+        Action = [
+          "elasticloadbalancing:CreateTargetGroup",
+          "elasticloadbalancing:DeleteTargetGroup",
+          "elasticloadbalancing:DescribeTargetGroups",
+          "elasticloadbalancing:CreateRule",
+          "elasticloadbalancing:DeleteRule",
+          "elasticloadbalancing:DescribeRules",
+          "elasticloadbalancing:RegisterTargets",
+          "elasticloadbalancing:DeregisterTargets",
+          "elasticloadbalancing:DescribeTargetHealth",
+          "elasticloadbalancing:AddTags",
         ]
         Resource = "*"
       },

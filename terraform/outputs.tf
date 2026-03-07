@@ -29,6 +29,31 @@ output "public_subnet_ids" {
 }
 
 output "preview_task_sg_id" {
-  description = "Security group ID for preview tasks"
+  description = "Security group ID for preview web tasks"
   value       = aws_security_group.preview_task.id
+}
+
+output "preview_api_task_sg_id" {
+  description = "Security group ID for preview API tasks"
+  value       = aws_security_group.preview_api_task.id
+}
+
+output "internal_alb_listener_arn" {
+  description = "Internal ALB HTTP listener ARN (GHA creates PR-specific rules)"
+  value       = aws_alb_listener.internal_http.arn
+}
+
+output "internal_alb_vpc_id" {
+  description = "VPC ID for creating target groups"
+  value       = aws_vpc.main.id
+}
+
+output "ecr_api_repository_url" {
+  description = "ECR repository URL for the preview API server"
+  value       = aws_ecr_repository.api.repository_url
+}
+
+output "preview_api_task_definition_family" {
+  description = "Base ECS task definition family for API"
+  value       = aws_ecs_task_definition.preview_api.family
 }

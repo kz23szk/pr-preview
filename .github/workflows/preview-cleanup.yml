@@ -1,0 +1,88 @@
+name: PR Preview Cleanup
+
+on:
+  pull_request:
+    types: [closed]
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Clean up internal ALB rule and target group
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LISTENER_ARN: ${{ secrets.INTERNAL_ALB_LISTENER_ARN }}
+        run: |
+          echo "Cleaning up resources for PR #${PR_NUMBER}..."
+
+          # リスナールールを検索して削除
+          RULES=$(aws elbv2 describe-rules \
+            --listener-arn "${LISTENER_ARN}" \
+            --query 'Rules[?!IsDefault]' \
+            --output json)
+
+          # PR番号に対応するホストヘッダルールを探す
+          API_HOST="api-pr-${PR_NUMBER}.internal.dev.kz23szk.click"
+          RULE_ARN=$(echo "${RULES}" | jq -r \
+            --arg host "${API_HOST}" \
+            '.[] | select(.Conditions[]?.Values[]? == $host) | .RuleArn')
+
+          if [ -n "${RULE_ARN}" ] && [ "${RULE_ARN}" != "null" ]; then
+            echo "Deleting listener rule: ${RULE_ARN}"
+            aws elbv2 delete-rule --rule-arn "${RULE_ARN}"
+          else
+            echo "No listener rule found for ${API_HOST}"
+          fi
+
+          # ターゲットグループを検索して削除
+          TG_NAME="pr-preview-api-pr-${PR_NUMBER}"
+          if [ ${#TG_NAME} -gt 32 ]; then
+            TG_NAME="pp-api-pr-${PR_NUMBER}"
+          fi
+
+          TG_ARN=$(aws elbv2 describe-target-groups \
+            --names "${TG_NAME}" \
+            --query 'TargetGroups[0].TargetGroupArn' \
+            --output text 2>/dev/null || true)
+
+          if [ -n "${TG_ARN}" ] && [ "${TG_ARN}" != "None" ]; then
+            echo "Deleting target group: ${TG_ARN}"
+            aws elbv2 delete-target-group --target-group-arn "${TG_ARN}"
+          else
+            echo "No target group found: ${TG_NAME}"
+          fi
+
+      - name: Stop API task
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          # PR番号のタグで起動中の API タスクを探して停止
+          TASK_ARNS=$(aws ecs list-tasks \
+            --cluster pr-preview \
+            --family "pr-preview-api-pr${PR_NUMBER}" \
+            --query 'taskArns[]' \
+            --output text 2>/dev/null || true)
+
+          if [ -n "${TASK_ARNS}" ] && [ "${TASK_ARNS}" != "None" ]; then
+            for TASK_ARN in ${TASK_ARNS}; do
+              echo "Stopping API task: ${TASK_ARN}"
+              aws ecs stop-task \
+                --cluster pr-preview \
+                --task "${TASK_ARN}" \
+                --reason "PR #${PR_NUMBER} closed" || true
+            done
+          else
+            echo "No running API tasks found for PR #${PR_NUMBER}"
+          fi
+
+          echo "Cleanup complete for PR #${PR_NUMBER}"

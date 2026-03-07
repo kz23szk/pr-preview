@@ -60,34 +60,160 @@ jobs:
       - name: Login to Amazon ECR
         uses: aws-actions/amazon-ecr-login@v2
 
-      # ━━ Docker ビルド & ECR push ━━━━━━━━━━━━━━━━━━━━━━━
-      - name: Build and push image
-        id: build
+      # ━━ Docker ビルド & ECR push (web) ━━━━━━━━━━━━━━━━━━
+      - name: Build and push web image
+        id: build-web
         run: |
           IMAGE_URI="${{ secrets.ECR_REPOSITORY }}:pr-${{ steps.pr.outputs.number }}"
-          docker build --platform linux/amd64 -t "${IMAGE_URI}" app/
+          docker build --platform linux/amd64 -t "${IMAGE_URI}" app/web/
           docker push "${IMAGE_URI}"
           echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
 
-      # ━━ ECS タスク定義を登録 ━━━━━━━━━━━━━━━━━━━━━━━━━━━
-      - name: Register ECS task definition
+      # ━━ Docker ビルド & ECR push (api) ━━━━━━━━━━━━━━━━━━
+      - name: Build and push API image
+        id: build-api
+        run: |
+          IMAGE_URI="${{ secrets.ECR_API_REPOSITORY }}:pr-${{ steps.pr.outputs.number }}"
+          docker build --platform linux/amd64 -t "${IMAGE_URI}" app/api/
+          docker push "${IMAGE_URI}"
+          echo "image_uri=${IMAGE_URI}" >> "$GITHUB_OUTPUT"
+
+      # ━━ 内部 ALB にPR用ルール作成 ━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Create internal ALB rule for API
+        id: alb-rule
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+          LISTENER_ARN: ${{ secrets.INTERNAL_ALB_LISTENER_ARN }}
+          VPC_ID: ${{ secrets.INTERNAL_ALB_VPC_ID }}
+        run: |
+          API_HOST="api-pr-${PR_NUMBER}.internal.dev.kz23szk.click"
+          TG_NAME="pr-preview-api-pr-${PR_NUMBER}"
+
+          # ターゲットグループ名は32文字制限があるので短縮
+          if [ ${#TG_NAME} -gt 32 ]; then
+            TG_NAME="pp-api-pr-${PR_NUMBER}"
+          fi
+
+          # ターゲットグループ作成
+          TG_ARN=$(aws elbv2 create-target-group \
+            --name "${TG_NAME}" \
+            --protocol HTTP \
+            --port 8080 \
+            --vpc-id "${VPC_ID}" \
+            --target-type ip \
+            --health-check-path "/health" \
+            --health-check-interval-seconds 30 \
+            --healthy-threshold-count 2 \
+            --unhealthy-threshold-count 3 \
+            --tags Key=pr-preview,Value=pr-${PR_NUMBER} \
+            --query 'TargetGroups[0].TargetGroupArn' \
+            --output text)
+
+          echo "tg_arn=${TG_ARN}" >> "$GITHUB_OUTPUT"
+
+          # リスナールールの priority = 10000 + PR番号
+          PRIORITY=$((10000 + PR_NUMBER))
+
+          # ホストベースルール作成
+          RULE_ARN=$(aws elbv2 create-rule \
+            --listener-arn "${LISTENER_ARN}" \
+            --priority "${PRIORITY}" \
+            --conditions "Field=host-header,Values=${API_HOST}" \
+            --actions "Type=forward,TargetGroupArn=${TG_ARN}" \
+            --tags Key=pr-preview,Value=pr-${PR_NUMBER} \
+            --query 'Rules[0].RuleArn' \
+            --output text)
+
+          echo "rule_arn=${RULE_ARN}" >> "$GITHUB_OUTPUT"
+          echo "api_host=${API_HOST}" >> "$GITHUB_OUTPUT"
+
+      # ━━ API ECS タスク定義を登録 ━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Register API task definition
+        id: task-def-api
+        run: |
+          FAMILY="pr-preview-api-pr${{ steps.pr.outputs.number }}"
+
+          aws ecs describe-task-definition \
+            --task-definition "${{ secrets.ECS_API_TASK_DEFINITION_FAMILY }}" \
+            --query 'taskDefinition' \
+            --output json \
+          | jq \
+              --arg family "${FAMILY}" \
+              --arg image "${{ steps.build-api.outputs.image_uri }}" \
+              'del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                   .compatibilities, .registeredAt, .registeredBy)
+               | .family = $family
+               | .containerDefinitions[0].image = $image' \
+          > /tmp/task-def-api.json
+
+          aws ecs register-task-definition \
+            --cli-input-json file:///tmp/task-def-api.json
+
+          echo "family=${FAMILY}" >> "$GITHUB_OUTPUT"
+
+      # ━━ API ECS タスク起動 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Run API task
+        id: run-api
+        env:
+          PR_NUMBER: ${{ steps.pr.outputs.number }}
+        run: |
+          FAMILY="${{ steps.task-def-api.outputs.family }}"
+          TG_ARN="${{ steps.alb-rule.outputs.tg_arn }}"
+
+          TASK_ARN=$(aws ecs run-task \
+            --cluster pr-preview \
+            --task-definition "${FAMILY}" \
+            --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=${{ secrets.PUBLIC_SUBNET_IDS }},securityGroups=[${{ secrets.PREVIEW_API_TASK_SG_ID }}],assignPublicIp=ENABLED}" \
+            --tags key=pr-preview,value=pr-${PR_NUMBER} \
+            --query 'tasks[0].taskArn' \
+            --output text)
+
+          echo "task_arn=${TASK_ARN}" >> "$GITHUB_OUTPUT"
+
+          # タスクが RUNNING になるまで待機
+          echo "Waiting for API task to start..."
+          aws ecs wait tasks-running \
+            --cluster pr-preview \
+            --tasks "${TASK_ARN}" || true
+
+          # タスクの ENI から IP を取得してターゲットグループに登録
+          TASK_DETAIL=$(aws ecs describe-tasks \
+            --cluster pr-preview \
+            --tasks "${TASK_ARN}" \
+            --query 'tasks[0]')
+
+          PRIVATE_IP=$(echo "${TASK_DETAIL}" | jq -r '.attachments[0].details[] | select(.name=="privateIPv4Address") | .value')
+
+          aws elbv2 register-targets \
+            --target-group-arn "${TG_ARN}" \
+            --targets "Id=${PRIVATE_IP},Port=8080"
+
+          echo "private_ip=${PRIVATE_IP}" >> "$GITHUB_OUTPUT"
+
+      # ━━ Web ECS タスク定義を登録 ━━━━━━━━━━━━━━━━━━━━━━━━
+      - name: Register web task definition
         id: task-def
         run: |
           FAMILY="pr-preview-pr${{ steps.pr.outputs.number }}"
+          API_HOST="${{ steps.alb-rule.outputs.api_host }}"
 
-          # ベースタスク定義を取得し、再登録に不要なフィールドを除去して
-          # family とイメージを PR 用に書き換える
           aws ecs describe-task-definition \
             --task-definition "${{ secrets.ECS_TASK_DEFINITION_FAMILY }}" \
             --query 'taskDefinition' \
             --output json \
           | jq \
               --arg family "${FAMILY}" \
-              --arg image "${{ steps.build.outputs.image_uri }}" \
+              --arg image "${{ steps.build-web.outputs.image_uri }}" \
+              --arg api_host "${API_HOST}" \
               'del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
                    .compatibilities, .registeredAt, .registeredBy)
                | .family = $family
-               | .containerDefinitions[0].image = $image' \
+               | .containerDefinitions[0].image = $image
+               | .containerDefinitions[0].environment = [
+                   { "name": "API_HOST", "value": $api_host },
+                   { "name": "API_PORT", "value": "80" }
+                 ]' \
           > /tmp/task-def.json
 
           aws ecs register-task-definition \
@@ -101,12 +227,18 @@ jobs:
         env:
           PR_NUMBER: ${{ steps.pr.outputs.number }}
           FAMILY: ${{ steps.task-def.outputs.family }}
-          IMAGE_URI: ${{ steps.build.outputs.image_uri }}
+          FAMILY_API: ${{ steps.task-def-api.outputs.family }}
+          IMAGE_URI: ${{ steps.build-web.outputs.image_uri }}
+          IMAGE_URI_API: ${{ steps.build-api.outputs.image_uri }}
+          API_HOST: ${{ steps.alb-rule.outputs.api_host }}
         with:
           script: |
             const prNumber = process.env.PR_NUMBER;
             const family   = process.env.FAMILY;
+            const familyApi = process.env.FAMILY_API;
             const imageUri = process.env.IMAGE_URI;
+            const imageUriApi = process.env.IMAGE_URI_API;
+            const apiHost  = process.env.API_HOST;
             const subdomain = `pr-${prNumber}`;
 
             const body = [
@@ -114,8 +246,11 @@ jobs:
               '',
               '| | |',
               '|---|---|',
-              `| **タスク定義** | \`${family}\` |`,
-              `| **イメージ** | \`${imageUri}\` |`,
+              `| **Web タスク定義** | \`${family}\` |`,
+              `| **API タスク定義** | \`${familyApi}\` |`,
+              `| **Web イメージ** | \`${imageUri}\` |`,
+              `| **API イメージ** | \`${imageUriApi}\` |`,
+              `| **API ホスト** | \`${apiHost}\` |`,
               `| **プレビュー URL** | https://${subdomain}.dev.kz23szk.click |`,
               '',
               '### 起動方法',
@@ -137,6 +272,8 @@ jobs:
               `  -H "X-Mirage-Token: $MIRAGE_TOKEN" \\`,
               `  -d "subdomain=${subdomain}"`,
               '```',
+              '',
+              `> **Note:** API タスクは自動起動済み。PRクローズ時に自動クリーンアップされます。`,
             ].join('\n');
 
             await github.rest.issues.createComment({

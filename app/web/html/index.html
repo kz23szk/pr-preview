@@ -55,16 +55,29 @@
       このページは mirage-ecs によって起動されたプレビュー環境です。<br>
       コンテンツをここに実装してください。
     </p>
-    <button id="call-api" style="margin-top:20px;padding:10px 24px;font-size:15px;cursor:pointer;border:1px solid #d0d7de;border-radius:6px;background:#fff;">
-      API呼び出し (/hoge)
-    </button>
-    <p id="api-result" style="margin-top:12px;font-weight:600;color:#1f2328;"></p>
+    <div style="margin-top:20px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+      <button class="api-btn" data-url="/api/clock">Clock</button>
+      <button class="api-btn" data-url="/api/health">Health</button>
+      <button class="api-btn" data-url="/api/echo?msg=yay">Echo</button>
+    </div>
+    <pre id="api-result" style="margin-top:16px;text-align:left;background:#f6f8fa;border:1px solid #d0d7de;border-radius:6px;padding:12px;font-size:13px;display:none;white-space:pre-wrap;"></pre>
   </div>
+  <style>
+    .api-btn {
+      padding: 8px 20px; font-size: 14px; cursor: pointer;
+      border: 1px solid #d0d7de; border-radius: 6px; background: #fff;
+    }
+    .api-btn:hover { background: #f3f4f6; }
+  </style>
   <script>
-    document.getElementById('call-api').addEventListener('click', async () => {
-      const res = await fetch('/api/hoge');
-      const text = await res.text();
-      document.getElementById('api-result').textContent = 'APIレスポンス: ' + text;
+    document.querySelectorAll('.api-btn').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const res = await fetch(btn.dataset.url);
+        const json = await res.json();
+        const el = document.getElementById('api-result');
+        el.style.display = 'block';
+        el.textContent = JSON.stringify(json, null, 2);
+      });
     });
   </script>
 </body>

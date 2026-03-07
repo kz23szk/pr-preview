@@ -16,7 +16,7 @@ resource "aws_alb_target_group" "mirage_ecs" {
   target_type = "ip"
 
   health_check {
-    path                = "/api/list"
+    path = "/api/list"
     # 未認証リクエストは 401 を返す場合があるため両方を許容
     matcher             = "200,401"
     interval            = 30
@@ -53,5 +53,33 @@ resource "aws_alb_listener" "https" {
   default_action {
     type             = "forward"
     target_group_arn = aws_alb_target_group.mirage_ecs.arn
+  }
+}
+
+# ── Internal ALB (API 用) ────────────────────────────────────────────────────
+
+resource "aws_alb" "internal" {
+  name            = "${var.project}-internal"
+  internal        = true
+  security_groups = [aws_security_group.alb_internal.id]
+  subnets         = aws_subnet.public[*].id
+
+  tags = { Name = "${var.project}-internal" }
+}
+
+# HTTP リスナー: デフォルトは 404 固定（GHA がPRごとにホストルールを追加）
+resource "aws_alb_listener" "internal_http" {
+  load_balancer_arn = aws_alb.internal.arn
+  port              = 80
+  protocol          = "HTTP"
+
+  default_action {
+    type = "fixed-response"
+
+    fixed_response {
+      content_type = "text/plain"
+      message_body = "Not Found"
+      status_code  = "404"
+    }
   }
 }
