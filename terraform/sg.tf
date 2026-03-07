@@ -52,7 +52,7 @@ resource "aws_security_group" "mirage_ecs" {
   tags = { Name = "${var.project}-mirage-ecs" }
 }
 
-# プレビュータスク: mirage-ecs からプロキシされたトラフィックを受ける
+# プレビュー web タスク: mirage-ecs からプロキシされたトラフィックを受ける
 resource "aws_security_group" "preview_task" {
   name   = "${var.project}-preview-task"
   vpc_id = aws_vpc.main.id
@@ -73,4 +73,50 @@ resource "aws_security_group" "preview_task" {
   }
 
   tags = { Name = "${var.project}-preview-task" }
+}
+
+# 内部 ALB: web タスクからの API リクエストを受ける
+resource "aws_security_group" "alb_internal" {
+  name   = "${var.project}-alb-internal"
+  vpc_id = aws_vpc.main.id
+
+  ingress {
+    description     = "HTTP from web tasks"
+    from_port       = 80
+    to_port         = 80
+    protocol        = "tcp"
+    security_groups = [aws_security_group.preview_task.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = { Name = "${var.project}-alb-internal" }
+}
+
+# プレビュー API タスク: 内部 ALB からのトラフィックを受ける
+resource "aws_security_group" "preview_api_task" {
+  name   = "${var.project}-preview-api-task"
+  vpc_id = aws_vpc.main.id
+
+  ingress {
+    description     = "HTTP from internal ALB"
+    from_port       = 8080
+    to_port         = 8080
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb_internal.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+
+  tags = { Name = "${var.project}-preview-api-task" }
 }

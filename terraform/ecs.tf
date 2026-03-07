@@ -131,22 +131,69 @@ resource "aws_ecs_task_definition" "preview_web" {
   task_role_arn            = aws_iam_role.preview_task.arn
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
 
-  container_definitions = jsonencode([{
-    name  = "web"
-    image = "${aws_ecr_repository.web.repository_url}:latest"
+  container_definitions = jsonencode([
+    {
+      name  = "web"
+      image = "${aws_ecr_repository.web.repository_url}:latest"
 
-    portMappings = [{
-      containerPort = 80
-      protocol      = "tcp"
-    }]
+      portMappings = [{
+        containerPort = 80
+        protocol      = "tcp"
+      }]
 
-    logConfiguration = {
-      logDriver = "awslogs"
-      options = {
-        "awslogs-group"         = aws_cloudwatch_log_group.preview_web.name
-        "awslogs-region"        = var.aws_region
-        "awslogs-stream-prefix" = "ecs"
+      environment = [
+        {
+          name  = "API_HOST"
+          value = "localhost"
+        },
+        {
+          name  = "API_PORT"
+          value = "8080"
+        },
+      ]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.preview_web.name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "ecs"
+        }
       }
-    }
-  }])
+    },
+  ])
+}
+
+# ── Task Definition: preview API (ベーステンプレート) ──────────────────────────
+# GitHub Actions が PR ごとにこのタスク定義の新リビジョンを登録する
+
+resource "aws_ecs_task_definition" "preview_api" {
+  family                   = "${var.project}-api"
+  requires_compatibilities = ["FARGATE"]
+  network_mode             = "awsvpc"
+  cpu                      = "256"
+  memory                   = "512"
+  task_role_arn            = aws_iam_role.preview_task.arn
+  execution_role_arn       = aws_iam_role.ecs_task_execution.arn
+
+  container_definitions = jsonencode([
+    {
+      name  = "api"
+      image = "${aws_ecr_repository.api.repository_url}:latest"
+
+      portMappings = [{
+        containerPort = 8080
+        protocol      = "tcp"
+      }]
+
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          "awslogs-group"         = aws_cloudwatch_log_group.preview_api.name
+          "awslogs-region"        = var.aws_region
+          "awslogs-stream-prefix" = "ecs"
+        }
+      }
+    },
+  ])
 }

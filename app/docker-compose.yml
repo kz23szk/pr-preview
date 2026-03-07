@@ -1,0 +1,13 @@
+services:
+  web:
+    build: ./web
+    ports:
+      - "8080:80"
+    environment:
+      - API_HOST=api
+      - API_PORT=8080
+    depends_on:
+      - api
+
+  api:
+    build: ./api
