@@ -55,6 +55,17 @@
       このページは mirage-ecs によって起動されたプレビュー環境です。<br>
       コンテンツをここに実装してください。
     </p>
+    <button id="call-api" style="margin-top:20px;padding:10px 24px;font-size:15px;cursor:pointer;border:1px solid #d0d7de;border-radius:6px;background:#fff;">
+      API呼び出し (/hoge)
+    </button>
+    <p id="api-result" style="margin-top:12px;font-weight:600;color:#1f2328;"></p>
   </div>
+  <script>
+    document.getElementById('call-api').addEventListener('click', async () => {
+      const res = await fetch('/api/hoge');
+      const text = await res.text();
+      document.getElementById('api-result').textContent = 'APIレスポンス: ' + text;
+    });
+  </script>
 </body>
 </html>
