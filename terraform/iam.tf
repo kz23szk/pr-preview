@@ -175,6 +175,7 @@ resource "aws_iam_role_policy" "github_actions" {
           "ecs:RunTask",
           "ecs:StopTask",
           "ecs:DescribeTasks",
+          "ecs:TagResource",
         ]
         Resource = "*"
       },
